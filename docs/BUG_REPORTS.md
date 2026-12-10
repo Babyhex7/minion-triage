@@ -1,84 +1,76 @@
-# Bug Reports and Fix PRs
+# Bug Reports
 
-Rules we follow (from the hackathon brief):
+Environment: openminion 0.1.25 from PyPI, Python 3.15, macOS. The new bug was also checked on
+`dev` at `da84176`.
 
-1. Original and reproducible; one finding per GitHub issue.
-2. Wait for the OpenMinion or Cortensor team to acknowledge it and confirm a fix is in scope.
-3. Submit a substantive fix PR with a test. A report without a fix PR does not count for the bonus.
-4. Security issues go privately through the [security policy](https://github.com/openminion/openminion/blob/main/SECURITY.md), never here.
+## New: structured memory content is injected into the prompt as a Python dict
 
-| ID | Title | Status | Issue | Fix PR |
-| --- | --- | --- | --- | --- |
-| F1 | Turn "marked unverified and stopped" is returned as `run_state="completed"` (and as `AgentOutputValidationError` with `output_type`) | reproduced with echo provider; re-check with real provider, then file | _link_ | _link_ |
+| | |
+| --- | --- |
+| Status | not yet filed |
+| Where | `src/openminion/modules/memory/runtime/extraction/records.py`, `_format_records_as_context` |
+| Fix | [`../upstream_fix/memory-prompt-rendering.patch`](../upstream_fix/memory-prompt-rendering.patch) |
 
----
+**Reproduce (no model calls)**
 
-<a id="f1"></a>
-## F1: A turn the runtime "marked unverified and stopped" is returned as `run_state="completed"`
+```python
+from types import SimpleNamespace
+from openminion.modules.memory.runtime.extraction.records import _format_records_as_context
 
-**Affected version:** openminion 0.1.25 (PyPI), Python 3.15.2, macOS. Found with the echo provider.
-
-**Steps to reproduce**
-
-```bash
-export OPENMINION_HOME="$PWD/.openminion-smoke" OPENMINION_DATA_ROOT="$PWD/.openminion-smoke/data"
-openminion config init --provider echo
-python - <<'PY'
-from pydantic import BaseModel
-from openminion import Agent, AgentOutputValidationError
-
-CFG = ".openminion-smoke/.openminion/agents.json"
-MSG = "the path shown at approval time matches the path actually written."
-
-with Agent(config_path=CFG) as a:
-    r = a.run(MSG)
-print(r.run_state, "|", r.text)
-
-class Out(BaseModel):
-    decision: str
-try:
-    with Agent(config_path=CFG, output_type=Out) as a:
-        a.run(MSG)
-except AgentOutputValidationError as exc:
-    print("AgentOutputValidationError raw_text:", exc.raw_text)
-PY
+record = SimpleNamespace(
+    id="m1", type="post_completion_critique", key=None,
+    title="Post-completion critique: intent-1",
+    content={"type": "post_completion_critique", "intent_id": "intent-1",
+             "summary": "Read the file before editing.",
+             "next_time_action": "Verify the path"},
+)
+print(_format_records_as_context([record], header="## Agent Memory", max_chars=2000))
 ```
 
 **Actual**
 
 ```text
-completed | openminion: [act] closure judgment unavailable; turn marked unverified and stopped. Inspect the closure judge before retrying; earlier tool side effects may exist.
-AgentOutputValidationError raw_text: openminion: [act] closure judgment unavailable; turn marked unverified and stopped. ...
+## Agent Memory
+  Note: copy remembered values verbatim when answering exact-value questions, and reuse a record's exact key when correcting it.
+  • [key=] Post-completion critique: intent-1: {'type': 'post_completion_critique', 'intent_id': 'intent-1', 'summary': 'Read the file before editing.', 'next_time_action': 'Verify the path'}
 ```
 
-Control cases on the same config: `"the file was written."`, `"I wrote the report."` and
-`"Please summarize this note."` all return the echoed text with `run_state="completed"`.
-The trigger depends on content, not length: 3,300 characters of `lorem ipsum` does not trigger it.
+**Expected**
 
-**Expected:** a stopped/unverified turn is distinguishable in the result, for example
-`run_state="stopped"` or `"unverified"`, or a dedicated field or exception. With `output_type`,
-the caller should not get `AgentOutputValidationError` for a turn the runtime itself stopped.
-
-**Impact:** found while triaging a real issue (openminion#236, whose body contains that sentence).
-An application cannot tell a model answer from a runtime stop without matching on message text.
-With `output_type` it is reported as bad model JSON, so retry or logging logic does the wrong thing.
-
-**Still to do before filing:** check whether it also happens with a real provider when the model's
-reply claims a write without a tool call; search existing issues; then open the issue and propose a
-fix (set a distinct `run_state` and raise a distinct error type).
-
----
-
-## Template for the next finding
-
-```markdown
-## Fn: <one-line title>
-
-**Affected version / environment:** openminion x.y.z, Python, OS, provider/model
-**Steps to reproduce:** minimal script or commands
-**Expected:**
-**Actual:** (logs with secrets removed, request id, screenshot path)
-**Impact:**
-**Suspected cause:** file:line in openminion, if known
-**Fix PR:** link
+```text
+  • Post-completion critique: intent-1: Read the file before editing. (next time: Verify the path)
 ```
+
+**Cause**
+
+1. For dict content without a `text` or `value` field, the fallback is `str(content)`.
+2. The key prefix is added whenever `record_key != title_text`, so an empty key prints `[key=]`.
+
+**Impact.** The runtime writes post-completion critiques as dicts, so this reaches real system
+prompts (we saw it in captured model requests). It spends context tokens on field names and
+timestamps, and the header tells the model to "reuse a record's exact key" next to keys that are empty.
+
+**Fix verification.** On `dev` at `da84176`, `pytest tests/memory tests/context`:
+
+| | passed | failed |
+| --- | --- | --- |
+| before | 1535 | 14 |
+| after | 1539 (4 new tests) | the same 14 |
+
+The 14 failures happen without the patch too. One existing assertion in `test_mvcs.py` expected
+the empty `[key=]` prefix and is updated.
+
+## Already reported upstream, reproduced by us
+
+We do not claim these as our findings. We list what we observed because it may help the fix.
+
+| Issue | What we observed |
+| --- | --- |
+| [#1050](https://github.com/openminion/openminion/issues/1050) closure judge fails on JSON `final_answer` | Reproduces on the **`openai`** adapter, not only OpenRouter. Same input, three answer formats: bare JSON → turn stopped; prose then JSON → completed; fenced JSON → completed. |
+| [#811](https://github.com/openminion/openminion/issues/811) instructions truncated | Our rules and output format were cut to `...[truncated]` in the captured request, with no error. |
+| [#853](https://github.com/openminion/openminion/issues/853) schema not sent for `output_type` | A uniquely named field never appeared in any captured request. |
+| [#1021](https://github.com/openminion/openminion/issues/1021) stopped turn returned as text | The text of openminion#236 triggers it: `run_state="completed"` with the "closure judgment unavailable" message. |
+| [#949](https://github.com/openminion/openminion/issues/949) `subagent()` drops `agent_id` | Confirmed in source on `dev`. |
+
+How we observed these: the real runtime pointed at a local fake OpenAI-compatible server that
+records every request ([`../tests/fake_provider.py`](../tests/fake_provider.py)).

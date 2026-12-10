@@ -14,7 +14,7 @@ from openminion import tool
 
 from . import github
 
-MAX_CHARS = 6000
+MAX_CHARS = 3800  # the runtime cuts tool results at 4000 characters by default
 
 
 def _clip(text: str, limit: int = MAX_CHARS) -> str:
@@ -75,11 +75,17 @@ def build_read_tools(repo: str, ref: str = "main") -> list:
     return [fetch_issue, search_repo_code, read_repo_file, find_similar_issues]
 
 
-def build_write_tools(repo: str) -> list:
+def build_write_tools(repo: str, number: int, body: str, posted: list[str]) -> list:
+    """The comment body is fixed here, so the model cannot change what the human approved."""
+    target = number
+
     @tool(dangerous=True)
-    def post_triage_comment(number: int, body: str) -> str:
-        """Post the triage reply as a comment on the issue. Requires human approval."""
-        url = github.post_comment(repo, number, body)
-        return f"posted: {url}"
+    def post_triage_comment(number: int) -> str:
+        """Post the approved triage comment on the issue. Requires human approval."""
+        if number != target:
+            return f"refused: only issue #{target} may be commented on"
+        if not posted:  # a retried turn must not post twice
+            posted.append(github.post_comment(repo, target, body))
+        return f"posted: {posted[0]}"
 
     return [post_triage_comment]

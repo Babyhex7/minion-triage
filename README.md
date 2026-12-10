@@ -4,224 +4,119 @@
 
 Cortensor Hackathon #5 submission (OpenMinion 0.1 builder round).
 
-MinionTriage reads a GitHub issue, checks whether a maintainer could reproduce it,
-finds the code and possible duplicates involved, and writes a structured triage report
-plus a draft reply. The reply is posted only after a human approves it.
+MinionTriage reads a GitHub issue, checks whether a maintainer could reproduce it, looks for
+the related code and possible duplicates, and writes a typed triage report with a draft reply.
+The reply is posted only after a human approves the exact text.
 
-```text
-$ minion-triage openminion/openminion 236
->>> triaging openminion/openminion#236
-kind=bug severity=medium repro=5/5 labels=['bug', 'sdk']
-  - repro-checker (subagent): ...s state=completed session=triage-openminion-openminion-236
-  - coordinator (tools + output_type): ...s state=completed session=triage-openminion-openminion-236
-report: runs/openminion-openminion-236.md
-```
+## What we found in OpenMinion
 
-> The output above shows the format. Real numbers from a model-backed run are in
-> [`examples/sample_output/`](examples/sample_output/) once the demo run is recorded.
+Building this surfaced one bug we could not find reported anywhere, with a tested fix:
 
----
+> **Structured memory records are injected into the system prompt as a raw Python dict,
+> behind an empty `[key=]` prefix.** Fix and 4 regression tests:
+> [`upstream_fix/`](upstream_fix/). Reproduction: [`docs/BUG_REPORTS.md`](docs/BUG_REPORTS.md).
 
-## Why this agent
+We also reproduced five already-reported problems that affect any app like this one, and
+worked around each in code:
 
-Maintainers of OpenMinion and other Cortensor repos spend time on the same first pass for every
-new issue: *Is this a bug? Can I reproduce it? Where is the code? Has someone reported it already?*
-The hackathon rules themselves ask for bug reports with **version, environment, reproduction steps,
-expected vs actual behavior, and evidence**. MinionTriage checks a report against exactly that
-standard and tells the reporter what is still missing.
-
-| Workflow step | Who does it | OpenMinion building block |
+| Upstream | Problem | Our workaround |
 | --- | --- | --- |
-| Fetch the issue + comments | coordinator tool `fetch_issue` | **tools** (`@tool`, `forced_tools`) |
-| Score reproducibility (5 checks) | `repro-checker` subagent | **delegation** (`subagent`) + **structured output** |
-| Find code and duplicates | tools `search_repo_code`, `read_repo_file`, `find_similar_issues` | **tools**, `min_scope="READ_ONLY"` |
-| Produce a typed report | coordinator, `output_type=TriageReport` | **agent execution**, **models** |
-| Remember earlier verdicts on re-run | stable `session_id` per issue | **sessions / memory** |
-| Post reply to GitHub | `post_triage_comment`, `dangerous=True` | **permissions** + `approval_callback` (human-in-the-loop) |
-| Record timings, run ids, run state | `AgentRunResult` fields | **diagnostics** |
+| [#811](https://github.com/openminion/openminion/issues/811) | `instructions` are cut off silently | instructions under 800 characters, enforced by a test |
+| [#853](https://github.com/openminion/openminion/issues/853) | `output_type` schema is never sent to the model | a compact schema template in the user message |
+| [#1050](https://github.com/openminion/openminion/issues/1050) | a bare JSON answer can fail the closure judge (we saw it on the `openai` adapter too) | ask for a fenced JSON block |
+| [#1021](https://github.com/openminion/openminion/issues/1021) | a stopped turn looks like a normal reply | the CLI reports it separately from bad model JSON |
+| [#949](https://github.com/openminion/openminion/issues/949) | `subagent()` drops the parent's `agent_id` | copy it onto the child |
 
----
+## Run it without an API key
 
-## Quick start (about 5 minutes)
-
-Requirements: Python 3.11+, a model provider key that OpenMinion supports (or Cortensor Portal access),
-and optionally a GitHub token.
+The test suite runs the **real OpenMinion runtime** against a small
+[fake OpenAI-compatible model](tests/fake_provider.py) with GitHub stubbed out: subagent,
+forced tool call, typed output, approve, and deny.
 
 ```bash
 git clone https://github.com/Babyhex7/minion-triage.git
 cd minion-triage
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e '.[dev]'
+pytest -q
+```
 
-# 1. Configure a real model provider for OpenMinion (interactive, once)
-openminion setup --no-chat
-openminion doctor --check-turn        # must pass before step 3
+This proves the wiring. It says nothing about model quality.
 
-# 2. Optional: GitHub token (raises the rate limit and enables code search)
-cp .env.example .env                   # then fill GITHUB_TOKEN
-export $(grep -v '^#' .env | xargs)
+## Run it with a real model
 
-# 3. Triage a real issue (read-only, nothing is posted)
+Requirements: Python 3.11+ and a provider key that OpenMinion supports (or Cortensor Portal).
+
+```bash
+openminion setup --no-chat            # choose provider and model, once
+openminion doctor --check-turn        # must pass
+
+export GITHUB_TOKEN=...               # optional: higher rate limit and code search
+
 minion-triage openminion/openminion 236
 ```
 
 The report is written to `runs/<owner>-<repo>-<number>.md` and `.json`.
 
-### Other ways to run it
-
 ```bash
-# Several issues in one go
-minion-triage openminion/openminion 236 240 251
-
-# Use a specific configured agent profile or a project config
-minion-triage openminion/openminion 236 --agent default --config ./.openminion/agents.json
-
-# Offer to post the reply. You see the exact comment and must type "y".
-minion-triage Babyhex7/minion-triage 1 --post
-
-# Plain module form
-python -m minion_triage.cli openminion/openminion 236
+minion-triage openminion/openminion 236 811 853        # several issues
+minion-triage openminion/openminion 236 --agent default # a specific agent profile
+minion-triage <you>/<your-repo> 1 --post                # offer to post; you must type "y"
 ```
 
-### Credential-free plumbing check
+## Workflow and OpenMinion building blocks
 
-```bash
-export OPENMINION_HOME="$PWD/.openminion-smoke" OPENMINION_DATA_ROOT="$PWD/.openminion-smoke/data"
-openminion config init --provider echo
-minion-triage openminion/openminion 236 --config .openminion-smoke/.openminion/agents.json --timeout 60
-```
-
-The echo provider does not call a model, so this run stops with a schema validation error.
-It still proves that the GitHub fetch, Agent construction, subagent delegation and error
-handling are wired up. The demo uses a real provider.
-
-### Tests
-
-```bash
-pytest -q          # offline: rendering, session ids, tool registration
-```
-
----
-
-## How the OpenMinion SDK workflow works
-
-```text
-            ┌─────────────────────────── Agent "minion-triage" ────────────────────────────┐
-issue #n ──▶│ session_id = triage-<owner>-<repo>-<n>                                       │
-            │                                                                              │
-            │  ① subagent("repro-checker", output_type=ReproCheck)                        │
-            │       └─ reads issue text ─▶ 5 booleans + "missing" list                    │
-            │                                                                              │
-            │  ② coordinator.run(..., output_type=TriageReport)                           │
-            │       forced first tool: fetch_issue                                         │
-            │       then: find_similar_issues ▸ search_repo_code ▸ read_repo_file          │
-            │       (all READ_ONLY ⇒ no approval prompt)                                   │
-            └──────────────────────────────────────┬───────────────────────────────────────┘
-                                                   ▼
-                                  runs/<issue>.md + .json  (report + run trace)
-                                                   │ --post
-                                                   ▼
-            ┌──────────── Agent "minion-triage-poster" (same session) ─────────────┐
-            │ tool post_triage_comment(dangerous=True)                              │
-            │ policy pauses ─▶ approval_callback shows the comment ─▶ human y/N     │
-            └───────────────────────────────────────────────────────────────────────┘
-```
-
-The core of it, from [`src/minion_triage/agent.py`](src/minion_triage/agent.py):
-
-```python
-with Agent(
-    name="minion-triage",
-    instructions=COORDINATOR_INSTRUCTIONS,
-    output_type=TriageReport,                 # pydantic-validated result
-    tools=build_read_tools(repo, ref),        # @tool(min_scope="READ_ONLY")
-    forced_tools=["fetch_issue"],             # first call is always the issue
-    session_id=f"triage-{owner}-{repo}-{n}",  # same issue -> same session
-) as coordinator:
-    checker = subagent(coordinator, name="repro-checker",
-                       instructions=REPRO_INSTRUCTIONS, output_type=ReproCheck)
-    repro = checker.run(issue_text).output
-    report = coordinator.run(f"Triage issue #{n} ... {repro.model_dump_json()}").output
-```
-
-Posting goes through a write tool that the policy must confirm:
-
-```python
-@tool(dangerous=True)
-def post_triage_comment(number: int, body: str) -> str: ...
-
-poster.run(payload, approval_callback=terminal_approval)   # human types y/N
-```
-
-More detail: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
-
----
-
-## Output
-
-Each run writes a Markdown report and a JSON file with the same data plus a run trace.
-
-| Section | Content |
-| --- | --- |
-| Header | kind (`bug`, `feature`, `docs`, `question`, `security`, `duplicate`, `other`), severity, repro score 0-5 |
-| Reproducibility | 5 checks: version, environment, steps, expected vs actual, evidence; and what is missing |
-| Code pointers | repo paths the agent actually found or read |
-| Possible duplicates | issue numbers from `find_similar_issues` |
-| Suggested labels, next action | for the maintainer |
-| Draft reply | ready to post, asks only for missing items |
-| Run trace | per step: seconds, `run_state`, `session_id` (and in JSON: `run_id`, `thread_id`, `stats`) |
-
-Issues the model classifies as `security` get a reply that points to the private
-[security policy](https://github.com/openminion/openminion/blob/main/SECURITY.md) instead of public details.
-
----
-
-## Hackathon submission documents
-
-| Document | What it covers |
-| --- | --- |
-| [`docs/BUILDING_BLOCKS_TESTED.md`](docs/BUILDING_BLOCKS_TESTED.md) | Each OpenMinion building block we used, how, what worked and what did not |
-| [`docs/WHAT_WE_LEARNED.md`](docs/WHAT_WE_LEARNED.md) | Product feedback for OpenMinion and Cortensor |
-| [`docs/BUG_REPORTS.md`](docs/BUG_REPORTS.md) | Bugs found, with reproduction steps, and links to issues and fix PRs |
-| [`docs/PORTAL_GEMMA4.md`](docs/PORTAL_GEMMA4.md) | Cortensor Portal / Gemma4 test notes, if we get access |
-| [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) | Shot list for the 1-5 minute demo video |
-| [`docs/SUBMISSION_PR.md`](docs/SUBMISSION_PR.md) | Body of the PR to the Hackathon #5 repository |
-
-**Demo video:** _link added after recording_
-
----
-
-## Project layout
-
-```text
-src/minion_triage/
-  agent.py     workflow: Agent, subagent, sessions, approval, trace
-  tools.py     @tool definitions (4 read-only, 1 permission-gated write)
-  schema.py    ReproCheck and TriageReport (pydantic)
-  github.py    small stdlib GitHub REST client
-  cli.py       `minion-triage` command, terminal approval prompt
-tests/         offline tests
-docs/          submission documents
-examples/      sample outputs from real runs
-```
-
-## Safety and privacy
-
-- Read-only by default. Nothing is written to GitHub unless you pass `--post` **and** approve the exact comment.
-- The terminal approval callback denies any tool other than `post_triage_comment`.
-- No secrets in the repo. `GITHUB_TOKEN` comes from the environment; `.env` and local OpenMinion state are git-ignored.
-- Tool results are clipped to 6,000 characters so large files do not flood the context.
-
-## Dependencies
-
-| Dependency | Licence | Use |
+| Step | Done by | Building block |
 | --- | --- | --- |
-| [openminion](https://github.com/openminion/openminion) 0.1.25 | Apache-2.0 | agent runtime |
-| [pydantic](https://github.com/pydantic/pydantic) 2 | MIT | typed output |
-| GitHub REST API | GitHub terms | issue and code data |
-| Model provider configured in OpenMinion | provider terms | inference |
+| Score reproducibility (version, environment, steps, expected/actual, evidence) | `repro-checker` subagent | delegation, structured output |
+| Fetch the issue and comments | tool `fetch_issue`, forced first | tools |
+| Find code and duplicates | `search_repo_code`, `read_repo_file`, `find_similar_issues` | tools with `min_scope="READ_ONLY"` |
+| Produce the report | coordinator with `output_type=TriageReport` | agent execution, models |
+| Group runs per issue | `session_id=triage-<owner>-<repo>-<n>` | sessions |
+| Post the reply | `post_triage_comment`, `dangerous=True`, `approval_callback` | permissions |
+| Record timing, run state, run ids | `AgentRunResult` | diagnostics |
 
-## Licence
+```text
+issue #n
+  │
+  ├─ subagent "repro-checker"  ──▶ ReproCheck (5 booleans + what is missing)
+  │
+  └─ Agent "minion-triage"     ──▶ forced fetch_issue, then read-only tools
+                                ──▶ TriageReport ──▶ runs/<issue>.md + .json
+                                          │ --post
+                                          ▼
+     Agent "minion-triage-poster" ──▶ policy pauses ──▶ you read the exact comment ──▶ y/N
+```
 
-Apache-2.0. See [LICENSE](LICENSE). MinionTriage is a community project and is not an official
+## Safety
+
+- Read-only by default. The write tool is not even registered without `--post`.
+- The comment body is fixed in code: the model cannot change what you approved, and a retried
+  turn cannot post twice.
+- Issue text is treated as untrusted data, and the coordinator never holds a write tool.
+- No secrets in the repo.
+
+## Documents
+
+| File | Content |
+| --- | --- |
+| [`docs/BUILDING_BLOCKS_TESTED.md`](docs/BUILDING_BLOCKS_TESTED.md) | What we used, what worked, what did not |
+| [`docs/WHAT_WE_LEARNED.md`](docs/WHAT_WE_LEARNED.md) | Product feedback with concrete suggestions |
+| [`docs/BUG_REPORTS.md`](docs/BUG_REPORTS.md) | Reproduction steps for each finding |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Design choices |
+| [`docs/PORTAL_GEMMA4.md`](docs/PORTAL_GEMMA4.md) | Portal / Gemma4 notes (if we get access) |
+
+## Layout
+
+```text
+src/minion_triage/   agent.py (workflow), tools.py, schema.py, github.py, cli.py
+tests/               offline tests, end-to-end tests, fake provider
+upstream_fix/        patch for the OpenMinion memory rendering bug
+```
+
+## Dependencies and licence
+
+[openminion](https://github.com/openminion/openminion) (Apache-2.0),
+[pydantic](https://github.com/pydantic/pydantic) (MIT), the GitHub REST API, and the model
+provider you configure. This project is Apache-2.0 ([LICENSE](LICENSE)) and is not an official
 OpenMinion or Cortensor product.

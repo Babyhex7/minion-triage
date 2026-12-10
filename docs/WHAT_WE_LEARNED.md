@@ -1,47 +1,37 @@
 # What We Learned
 
-Actionable feedback for OpenMinion and Cortensor from building MinionTriage.
-Each item has an observation, why it matters, and a concrete suggestion.
-Items marked _(to confirm)_ are first impressions we will verify with a real-model run before submitting.
-
 ## What worked well
 
-1. **The `Agent` + `@tool` facade is small enough to learn in one sitting.** The tool agent,
-   structured output, sessions and delegation examples in `examples/sdk/` mapped almost one to one
-   onto our workflow. We did not need any import outside the root `openminion` package.
-2. **Read/write intent lives on the tool.** `min_scope="READ_ONLY"` versus `dangerous=True` let us
-   make the agent unattended for reads and human-gated for writes without writing policy code.
-3. **`approval_callback` is the right shape for a CLI.** One function `(tool_name, args, approval_id) -> bool`
-   was enough for a terminal y/N prompt that shows the exact comment.
-4. **Credential-free echo config** (`openminion config init --provider echo`) let us test wiring
-   before spending model quota.
+1. **`Agent` + `@tool` is quick to learn.** Everything we needed is exported from `openminion`.
+2. **Permission intent lives on the tool.** `min_scope="READ_ONLY"` runs unattended,
+   `dangerous=True` pauses for approval. No policy code needed.
+3. **`approval_callback` is a good shape.** One function was enough for a terminal y/N gate,
+   and deny reliably meant nothing ran.
+4. **The session event log is detailed.** Events such as `brain.closure_gate.invalid_structured_output`
+   let us find a root cause that the SDK result did not show.
+5. **Pointing the `openai` provider at a local server works well** and made the whole runtime
+   testable offline.
 
-## Rough edges and suggestions
+## Suggestions, most valuable first
 
-| # | Observation | Why it matters | Suggestion |
-| --- | --- | --- | --- |
-| L1 | A turn the runtime "marked unverified and stopped" returns `run_state="completed"`, and with `output_type` surfaces as `AgentOutputValidationError` (see [F1](BUG_REPORTS.md#f1)). We hit it by feeding a real issue body (openminion#236) to the agent. | Callers can only detect it by matching message text; with typed output they log it as "bad model JSON" and may retry in a loop. | Set a distinct `run_state` (e.g. `unverified`) and raise a distinct exception, or add a `stop_reason` field to `AgentRunResult`. |
-| L2 | With the echo provider, `output_type` runs cannot succeed at all. | Demo mode cannot exercise structured-output code paths in CI. | Let the echo provider return a schema-valid stub when `output_type` is set, or document the limitation next to `config init --provider echo`. |
-| L3 | _(to confirm)_ How a `subagent` run appears in diagnostics (its own `run_id`? the parent's session?). | Builders need to trace delegated work. | Document the session/run relationship for `subagent` and `Handoff` in `runtime-surfaces.md`. |
-| L4 | _(to confirm)_ Whether two `Agent` instances with the same `session_id` see each other's turns. | Our poster relies on it; other apps will too. | State the guarantee in the sessions example. |
-| L5 | _(to confirm)_ Model behaviour on nested pydantic schemas with `Literal` enums. | Triage-style apps use enums heavily. | Publish a provider capability row for "nested structured output". |
+| # | What bit us | Suggestion |
+| --- | --- | --- |
+| 1 | `output_type` reads like a promise, but the model is never told the schema (#853). | Send the schema with the request when `output_type` is set. |
+| 2 | Long `instructions` are cut with no signal in the SDK (#811). | Raise, warn, or exempt caller-supplied instructions from the identity budget. |
+| 3 | A stopped turn is only detectable by matching message text (#1021). | Add a `stop_reason` or a distinct `run_state` to `AgentRunResult`. |
+| 4 | The closure judge is invisible until it fails; it only runs for some inputs, so a bug can pass every small test (#1050). | Document when it runs, and expose its verdict on the result. |
+| 5 | Memory content reaches prompts unformatted (our new bug). | Give every record type an explicit text renderer, and test the rendered prompt. |
+| 6 | "Never expose raw JSON" is injected even for typed output. | Drop the tool-result style block when the caller expects structured output. |
+| 7 | Echo mode cannot exercise typed output, so we wrote a fake provider. | Ship a scriptable test provider with the SDK; ours is [`tests/fake_provider.py`](../tests/fake_provider.py). |
+
+## Advice for the next builder
+
+- Capture the actual model request early. Three of our problems were invisible from the SDK side
+  and obvious in the request body.
+- Test with realistic input. Our short test strings passed; a real issue body took a different
+  code path and failed.
 
 ## For Cortensor builder workflows
 
-- An issue-quality check is cheap and immediately useful for any Cortensor repo: it enforces the same
-  bug-report bar the hackathon asks for (version, environment, steps, expected vs actual, evidence).
-- If Portal exposes per-request ids, surfacing them in `AgentRunResult.metadata` would let a triage
-  report link to the exact inference request, which helps both debugging and validation.
-
-## Numbers from our runs
-
-Fill in from `runs/*.json` after the model-backed runs.
-
-| Metric | Value |
-| --- | --- |
-| Issues triaged | |
-| Schema-valid on first try | |
-| Median coordinator seconds | |
-| Median repro-checker seconds | |
-| Tool calls per issue (median) | |
-| Hallucinated file paths | |
+An issue-quality check is cheap and useful on any Cortensor repo: it applies the same bar the
+hackathon asks of bug reports (version, environment, steps, expected vs actual, evidence).

@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         except AgentOutputValidationError as exc:
             if "turn marked unverified and stopped" in exc.raw_text:
-                # OpenMinion 0.1.25 reports a runtime stop as a validation error (docs/BUG_REPORTS.md#f1).
+                # OpenMinion 0.1.25 reports a runtime stop as a validation error (openminion#1021).
                 print(f"runtime stopped the turn (not a model JSON error):\n{exc.raw_text[:800]}")
             else:
                 print(f"model returned invalid JSON for the schema:\n{exc.raw_text[:800]}")

@@ -9,8 +9,7 @@ Record the terminal at a large font size. Show no keys or tokens on screen.
 | 0:40-1:40 | `minion-triage openminion/openminion <real issue>` running | Point out the subagent step, then the tool calls, then the run trace with session ids. |
 | 1:40-2:10 | Open `runs/<issue>.md` | Repro checklist, code pointers, duplicates, draft reply. |
 | 2:10-2:40 | `--post` on an issue in our own repo; show the approval prompt; answer `y`; open the posted comment in the browser | "The write tool is marked dangerous, so OpenMinion pauses and asks me first." |
-| 2:40-2:55 | Re-run the same issue | "Same session id, so it remembers its last verdict." |
-| 2:55-3:00 | `docs/BUILDING_BLOCKS_TESTED.md` | "Findings and a bug report are in the repo." |
+| 2:40-3:00 | Run the bug reproduction from `docs/BUG_REPORTS.md`, then the same script on the patched checkout | "Building this we found a bug: memory reaches the model as a raw Python dict. Here is before, here is after, with tests." |
 
 ## Before recording
 
@@ -19,3 +18,4 @@ Record the terminal at a large font size. Show no keys or tokens on screen.
 - [ ] Create a test issue in `Babyhex7/minion-triage` for the `--post` shot; never post on someone else's repo for the demo
 - [ ] `GITHUB_TOKEN` exported, terminal history cleared
 - [ ] Copy the resulting reports into `examples/sample_output/`
+- [ ] Have a second venv with the patched openminion ready for the before/after shot

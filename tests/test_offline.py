@@ -1,6 +1,16 @@
 """Offline tests: no model or network needed."""
 
-from minion_triage.agent import StepTrace, TriageOutcome, render_comment, render_markdown, session_for
+from minion_triage.agent import (
+    COORDINATOR_INSTRUCTIONS,
+    INSTRUCTION_LIMIT,
+    REPRO_INSTRUCTIONS,
+    StepTrace,
+    TriageOutcome,
+    output_contract,
+    render_comment,
+    render_markdown,
+    session_for,
+)
 from minion_triage.schema import ReproCheck, TriageReport
 from minion_triage.tools import build_read_tools, build_write_tools
 
@@ -30,7 +40,7 @@ def test_session_id_is_stable_per_issue():
 
 def test_tools_build():
     assert len(build_read_tools("a/b")) == 4
-    assert len(build_write_tools("a/b")) == 1
+    assert len(build_write_tools("a/b", 1, "body", [])) == 1
 
 
 def test_render_comment_lists_missing_items():
@@ -47,3 +57,16 @@ def test_render_markdown_includes_trace():
     md = render_markdown(outcome)
     assert "| coordinator | 1.2 | completed |" in md
     assert "- [ ] Environment" in md
+
+
+def test_instructions_fit_under_the_runtime_truncation_limit():
+    # openminion#811: longer instructions are cut off without an error.
+    assert len(COORDINATOR_INSTRUCTIONS) <= INSTRUCTION_LIMIT
+    assert len(REPRO_INSTRUCTIONS) <= INSTRUCTION_LIMIT
+
+
+def test_output_contract_names_every_field():
+    # openminion#853: the runtime does not send the schema to the model.
+    contract = output_contract(TriageReport)
+    for name in (*TriageReport.model_fields, *ReproCheck.model_fields):
+        assert f'"{name}"' in contract

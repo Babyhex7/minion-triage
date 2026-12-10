@@ -1,0 +1,117 @@
+diff --git a/src/openminion/modules/memory/runtime/extraction/records.py b/src/openminion/modules/memory/runtime/extraction/records.py
+index a240395..21ef6c0 100644
+--- a/src/openminion/modules/memory/runtime/extraction/records.py
++++ b/src/openminion/modules/memory/runtime/extraction/records.py
+@@ -85,6 +85,21 @@ def _extract_facts_todos_done(
+     return facts, has_explicit_remember, todos_add, todos_done
+ 
+ 
++def _record_dict_text(content: dict[str, Any]) -> str:
++    """Return prompt text for structured record content, never a Python repr."""
++
++    for key in ("text", "value", "summary_text", "summary"):
++        if key in content:
++            text = str(content[key])
++            next_action = str(content.get("next_time_action", "") or "").strip()
++            return f"{text} (next time: {next_action})" if next_action else text
++    return "; ".join(
++        f"{key}: {value}"
++        for key, value in content.items()
++        if isinstance(value, (str, int, float, bool)) and str(value).strip()
++    )
++
++
+ def _format_records_as_context(
+     records: list[Any],
+     *,
+@@ -102,7 +117,7 @@ def _format_records_as_context(
+         title = getattr(rec, "title", None) or ""
+         content = getattr(rec, "content", None) or ""
+         if isinstance(content, dict):
+-            content = str(content.get("text", content.get("value", str(content))))
++            content = _record_dict_text(content)
+         content_text = str(content or "").strip()
+         title_text = str(title or "").strip()
+         if title_text and content_text and title_text.lower() != content_text.lower():
+@@ -112,7 +127,9 @@ def _format_records_as_context(
+         rtype = getattr(rec, "type", "")
+         prefix = "📌" if rtype == "pin" else "•"
+         record_key = str(getattr(rec, "key", "") or "").strip()
+-        key_prefix = f"[key={record_key}] " if record_key != title_text else ""
++        key_prefix = (
++            f"[key={record_key}] " if record_key and record_key != title_text else ""
++        )
+         line = f"  {prefix} {key_prefix}{text}"
+         if len("\n".join([*lines, line])) > max_chars:
+             omitted = True
+diff --git a/tests/memory/surfacing/test_mvcs.py b/tests/memory/surfacing/test_mvcs.py
+index f94ebe8..eb42d11 100644
+--- a/tests/memory/surfacing/test_mvcs.py
++++ b/tests/memory/surfacing/test_mvcs.py
+@@ -240,9 +240,9 @@ def test_record_spans_exclude_budget_drops_and_empty_content():
+     text = _format_records_as_context(
+         records, header="[mem]", max_chars=80, spans=spans
+     )
+-    assert text == "[mem]\n  • [key=] first: short\n  • \n  • [key=] third: also short"
++    assert text == "[mem]\n  • first: short\n  • \n  • third: also short"
+     assert [(span.record_id, text[span.start : span.end]) for span in spans] == [
+-        ("first", "  • [key=] first: short"),
+-        ("third", "  • [key=] third: also short"),
++        ("first", "  • first: short"),
++        ("third", "  • third: also short"),
+     ]
+     assert _format_records_as_context(records, header="[mem]", max_chars=80) == text
+diff --git a/tests/memory/surfacing/test_record_context_rendering.py b/tests/memory/surfacing/test_record_context_rendering.py
+new file mode 100644
+index 0000000..4cab6e3
+--- /dev/null
++++ b/tests/memory/surfacing/test_record_context_rendering.py
+@@ -0,0 +1,48 @@
++from types import SimpleNamespace
++
++from openminion.modules.memory.runtime.extraction.records import (
++    _format_records_as_context,
++)
++
++
++def _render(**fields):
++    record = SimpleNamespace(
++        **{"id": "m1", "type": "fact", "key": None, "title": "", "content": "", **fields}
++    )
++    return _format_records_as_context(
++        [record], header="## Agent Memory", max_chars=2000
++    )
++
++
++def test_critique_content_is_rendered_as_text_not_python_repr() -> None:
++    rendered = _render(
++        type="post_completion_critique",
++        title="Post-completion critique: intent-1",
++        content={
++            "type": "post_completion_critique",
++            "intent_id": "intent-1",
++            "summary": "Read the file before editing.",
++            "lessons": [],
++            "next_time_action": "Verify the path",
++        },
++    )
++
++    assert "Read the file before editing. (next time: Verify the path)" in rendered
++    assert "{'type'" not in rendered
++
++
++def test_dict_content_without_a_text_field_lists_scalar_values() -> None:
++    rendered = _render(title="Outcome", content={"status": "ok", "attempts": 2, "x": []})
++
++    assert "Outcome: status: ok; attempts: 2" in rendered
++    assert "{" not in rendered
++
++
++def test_record_without_key_has_no_empty_key_prefix() -> None:
++    assert "[key=" not in _render(title="Note", content="hello").split("\n")[-1]
++
++
++def test_record_key_is_still_shown_when_present() -> None:
++    assert "[key=launch.color] " in _render(
++        key="launch.color", title="Launch color", content="teal"
++    )

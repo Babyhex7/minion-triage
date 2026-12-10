@@ -18,34 +18,39 @@ reply. Posting the reply requires human approval.
 
 ### OpenMinion SDK workflow
 
-- `Agent(output_type=TriageReport, tools=[...], forced_tools=["fetch_issue"], session_id=...)`
-- `subagent(..., name="repro-checker", output_type=ReproCheck)` for the reproducibility check
-- 4 `@tool(min_scope="READ_ONLY")` tools + 1 `@tool(dangerous=True)` write tool behind `approval_callback`
-- Per-issue `session_id` for continuity; `run_id` / `run_state` / `stats` recorded per step
+- `subagent(..., name="repro-checker", output_type=ReproCheck)` scores reproducibility
+- `Agent(output_type=TriageReport, tools=[...], forced_tools=["fetch_issue"], session_id=...)` triages with 4 read-only `@tool`s
+- A separate Agent posts the reply through a `@tool(dangerous=True)` behind `approval_callback`
 
 ### Working example
 
 ```bash
-pip install -e . && openminion setup --no-chat
-minion-triage openminion/openminion 236
+pip install -e '.[dev]'
+pytest -q                                  # full workflow, no API key needed
+openminion setup --no-chat
+minion-triage openminion/openminion 236    # with a real model
 ```
-
-Sample output: `examples/sample_output/`
 
 ### Building Blocks Tested
 
-Agent execution, models, tools, structured output, delegation, sessions/memory, permissions, diagnostics.
-Details: `docs/BUILDING_BLOCKS_TESTED.md`
+Agent execution, tools, permissions, structured output, delegation, memory, sessions, diagnostics.
+See `docs/BUILDING_BLOCKS_TESTED.md`.
 
 ### What We Learned
 
 `docs/WHAT_WE_LEARNED.md`
 
-### Bugs and fix PRs
+### Bugs
 
 | Finding | Issue | Fix PR |
 | --- | --- | --- |
-| F1 | _link_ | _link_ |
+| New: structured memory content injected as a Python dict, with empty `[key=]` | _link_ | _link_ |
+
+Also reproduced and worked around (reported by others): #811, #853, #949, #1021, #1050.
+
+### Reusable tool
+
+`tests/fake_provider.py`: a scriptable OpenAI-compatible model for testing OpenMinion apps offline.
 
 ### Portal / Gemma4
 

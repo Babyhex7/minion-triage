@@ -1,0 +1,49 @@
+"""Offline tests: no model or network needed."""
+
+from minion_triage.agent import StepTrace, TriageOutcome, render_comment, render_markdown, session_for
+from minion_triage.schema import ReproCheck, TriageReport
+from minion_triage.tools import build_read_tools, build_write_tools
+
+
+def _report() -> TriageReport:
+    return TriageReport(
+        issue="openminion/openminion#1",
+        title="Crash on start",
+        kind="bug",
+        severity="high",
+        summary="The CLI crashes on start.",
+        repro=ReproCheck(
+            has_version=True, has_environment=False, has_steps=True,
+            has_expected_actual=False, has_evidence=True,
+            missing=["Add OS and Python version"],
+        ),
+        repro_score=3,
+        suggested_labels=["bug", "needs-repro"],
+        next_action="Ask for environment details.",
+        reply_draft="Thanks for the report!",
+    )
+
+
+def test_session_id_is_stable_per_issue():
+    assert session_for("openminion/openminion", 236) == "triage-openminion-openminion-236"
+
+
+def test_tools_build():
+    assert len(build_read_tools("a/b")) == 4
+    assert len(build_write_tools("a/b")) == 1
+
+
+def test_render_comment_lists_missing_items():
+    body = render_comment(_report())
+    assert "- [ ] Add OS and Python version" in body
+    assert "3/5" in body
+
+
+def test_render_markdown_includes_trace():
+    outcome = TriageOutcome(
+        report=_report(),
+        traces=[StepTrace("coordinator", 1.2, "s", "t", "r", "completed")],
+    )
+    md = render_markdown(outcome)
+    assert "| coordinator | 1.2 | completed |" in md
+    assert "- [ ] Environment" in md

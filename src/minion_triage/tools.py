@@ -21,7 +21,20 @@ def _clip(text: str, limit: int = MAX_CHARS) -> str:
     return text if len(text) <= limit else text[:limit] + f"\n...[truncated {len(text) - limit} chars]"
 
 
+MAX_CODE_LOOKUPS = 3
+LIMIT_REACHED = "Code lookup limit reached. Do not call more tools; write the final answer now."
+
+
 def build_read_tools(repo: str, ref: str = "main") -> list:
+    # Enforced here because a real model ignored the limit in its instructions
+    # and used the whole token budget browsing the repository.
+    lookups = 0
+
+    def within_limit() -> bool:
+        nonlocal lookups
+        lookups += 1
+        return lookups <= MAX_CODE_LOOKUPS
+
     @tool(min_scope="READ_ONLY", idempotent=True)
     def fetch_issue(number: int) -> str:
         """Fetch one GitHub issue (title, labels, body and recent comments) from the target repo."""
@@ -45,6 +58,8 @@ def build_read_tools(repo: str, ref: str = "main") -> list:
     @tool(min_scope="READ_ONLY", idempotent=True)
     def search_repo_code(query: str) -> str:
         """Search source code in the target repo. Use a function, class, module or error string."""
+        if not within_limit():
+            return LIMIT_REACHED
         try:
             items = github.search_code(repo, query)
         except github.GitHubError as exc:
@@ -56,6 +71,8 @@ def build_read_tools(repo: str, ref: str = "main") -> list:
     @tool(min_scope="READ_ONLY", idempotent=True)
     def read_repo_file(path: str) -> str:
         """Read one file (or list one directory) from the target repo at the configured ref."""
+        if not within_limit():
+            return LIMIT_REACHED
         try:
             return _clip(github.get_file(repo, path, ref))
         except github.GitHubError as exc:

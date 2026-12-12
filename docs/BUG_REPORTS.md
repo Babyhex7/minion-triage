@@ -3,11 +3,12 @@
 Environment: openminion 0.1.25 from PyPI, Python 3.15, macOS. The new bug was also checked on
 `dev` at `da84176`.
 
-## New: structured memory content is injected into the prompt as a Python dict
+## Ours: structured memory content is injected into the prompt as a Python dict
 
 | | |
 | --- | --- |
-| Status | not yet filed |
+| Status | rendering fix not yet submitted; related: [#1080](https://github.com/openminion/openminion/issues/1080) (eviction, same raw dict visible) |
+| Also reproduced on | openminion 0.1.26, Python 3.13, Windows 11 |
 | Where | `src/openminion/modules/memory/runtime/extraction/records.py`, `_format_records_as_context` |
 | Fix | [`../upstream_fix/memory-prompt-rendering.patch`](../upstream_fix/memory-prompt-rendering.patch) |
 

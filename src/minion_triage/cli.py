@@ -41,6 +41,8 @@ def main(argv: list[str] | None = None) -> int:
         help="offer to post the reply as a GitHub comment (asks for approval first)",
     )
     args = parser.parse_args(argv)
+    # A redirected Windows stdout is cp1252: replace what it cannot show instead of crashing.
+    sys.stdout.reconfigure(errors="replace")
 
     failures = 0
     for number in args.issues:

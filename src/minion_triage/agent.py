@@ -304,8 +304,9 @@ def save_outcome(outcome: TriageOutcome, out_dir: Path) -> Path:
             },
             indent=2,
             default=str,
-        )
+        ),
+        encoding="utf-8",
     )
     md_path = out_dir / f"{slug}.md"
-    md_path.write_text(render_markdown(outcome))
+    md_path.write_text(render_markdown(outcome), encoding="utf-8")
     return md_path

@@ -44,7 +44,7 @@ See `docs/BUILDING_BLOCKS_TESTED.md`.
 
 | Finding | Issue | Fix PR |
 | --- | --- | --- |
-| New: structured memory content injected as a Python dict, with empty `[key=]` | _link_ | _link_ |
+| Rendering fix: structured memory content injected as a Python dict, with empty `[key=]` (related: #1080) | _link_ | _link_ |
 
 Also reproduced and worked around (reported by others): #811, #853, #949, #1021, #1050.
 

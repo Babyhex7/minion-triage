@@ -9,6 +9,7 @@ from minion_triage.agent import (
     output_contract,
     render_comment,
     render_markdown,
+    save_outcome,
     session_for,
 )
 from minion_triage.schema import ReproCheck, TriageReport
@@ -70,3 +71,11 @@ def test_output_contract_names_every_field():
     contract = output_contract(TriageReport)
     for name in (*TriageReport.model_fields, *ReproCheck.model_fields):
         assert f'"{name}"' in contract
+
+
+def test_save_outcome_writes_utf8_regardless_of_platform_default(tmp_path):
+    # Windows defaults to cp1252, which cannot encode the arrows and emoji models often use.
+    report = _report().model_copy(update={"title": "crash → boom", "reply_draft": "Thanks 🙏"})
+    path = save_outcome(TriageOutcome(report=report, traces=[]), tmp_path)
+    assert "crash → boom" in path.read_text(encoding="utf-8")
+    assert "Thanks 🙏" in path.read_text(encoding="utf-8")

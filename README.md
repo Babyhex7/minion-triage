@@ -10,7 +10,8 @@ The reply is posted only after a human approves the exact text.
 
 ## What we found in OpenMinion
 
-Building this surfaced one bug we could not find reported anywhere, with a tested fix:
+Building this surfaced a memory rendering bug, with a tested fix. It also shows up in the output of
+[#1080](https://github.com/openminion/openminion/issues/1080), which is about a fact being pushed out of memory; our patch fixes the rendering.
 
 > **Structured memory records are injected into the system prompt as a raw Python dict,
 > behind an empty `[key=]` prefix.** Fix and 4 regression tests:
@@ -36,7 +37,7 @@ forced tool call, typed output, approve, and deny.
 ```bash
 git clone https://github.com/Babyhex7/minion-triage.git
 cd minion-triage
-python3 -m venv .venv && source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -e '.[dev]'
 pytest -q
 ```
@@ -72,7 +73,7 @@ minion-triage <you>/<your-repo> 1 --post                # offer to post; you mus
 | Fetch the issue and comments | tool `fetch_issue`, forced first | tools |
 | Find code and duplicates | `search_repo_code`, `read_repo_file`, `find_similar_issues` | tools with `min_scope="READ_ONLY"` |
 | Produce the report | coordinator with `output_type=TriageReport` | agent execution, models |
-| Group runs per issue | `session_id=triage-<owner>-<repo>-<n>` | sessions |
+| Group runs per issue | `session_id=triage-<owner>-<repo>-<n>-<random>` | sessions |
 | Post the reply | `post_triage_comment`, `dangerous=True`, `approval_callback` | permissions |
 | Record timing, run state, run ids | `AgentRunResult` | diagnostics |
 
